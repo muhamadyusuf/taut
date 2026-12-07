@@ -17,6 +17,7 @@ import {
 import Image from "next/image";
 import PlanBadge from "@/app/_components/billing/PlanBadge";
 import type { PlanId } from "@/convex/plans";
+import PlanEditor from "./PlanEditor";
 
 export default function AdminUsersPage() {
   const userStats = useQuery(api.admin.getUserStats);
@@ -220,6 +221,9 @@ function UserDetail({
     totalClicks: number;
     micrositeSlugs: string[];
     shopSlugs: string[];
+    plan: string;
+    planExpiresAt: number | null;
+    hasAccount: boolean;
   };
 }) {
   const links = useQuery(api.admin.getLinksByUserId, { userId });
@@ -251,6 +255,16 @@ function UserDetail({
           value={userStats.shopCount}
           color="text-success"
           bg="bg-success-soft"
+        />
+      </div>
+
+      {/* Paket */}
+      <div className="mb-5 pb-5 border-b border-border">
+        <PlanEditor
+          userId={userId}
+          currentPlan={(userStats.plan as PlanId) ?? "free"}
+          planExpiresAt={userStats.planExpiresAt}
+          hasAccount={userStats.hasAccount}
         />
       </div>
 

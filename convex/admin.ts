@@ -103,10 +103,11 @@ export const getUserStats = query({
   handler: async (ctx) => {
     await assertAdmin(ctx);
 
-    const [links, microsites, shops] = await Promise.all([
+    const [links, microsites, shops, accounts] = await Promise.all([
       ctx.db.query("links").collect(),
       ctx.db.query("microsites").collect(),
       ctx.db.query("shop_settings").collect(),
+      ctx.db.query("users").collect(),
     ]);
 
     const userMap: Record<
@@ -122,6 +123,21 @@ export const getUserStats = query({
         shopSlugs: string[];
       }
     > = {};
+
+    // Semua akun terdaftar ikut ditampilkan, termasuk yang belum membuat apa
+    // pun — admin tetap perlu bisa mengubah paket mereka.
+    for (const account of accounts) {
+      userMap[account.clerkId] = {
+        userId: account.clerkId,
+        linkCount: 0,
+        micrositeCount: 0,
+        shopCount: 0,
+        totalClicks: 0,
+        lastActive: 0,
+        micrositeSlugs: [],
+        shopSlugs: [],
+      };
+    }
 
     for (const link of links) {
       if (!userMap[link.userId]) {
@@ -181,12 +197,21 @@ export const getUserStats = query({
     // Paket efektif ikut dikirim supaya admin melihat status yang sama dengan
     // yang dirasakan pengguna — bukan kolom mentah yang masih berisi "pro"
     // walau masa aktifnya sudah lewat.
-    const accounts = await ctx.db.query("users").collect();
-    const planByUser = new Map(accounts.map((u) => [u.clerkId, resolvePlan(u)]));
+    const accountByUser = new Map(accounts.map((u) => [u.clerkId, u]));
 
     return Object.values(userMap)
       .sort((a, b) => b.totalClicks - a.totalClicks)
-      .map((row) => ({ ...row, plan: planByUser.get(row.userId) ?? "free" }));
+      .map((row) => {
+        const account = accountByUser.get(row.userId);
+        return {
+          ...row,
+          plan: account ? resolvePlan(account) : "free",
+          // Hanya relevan selama paketnya masih berlaku; null berarti tanpa
+          // tanggal akhir atau tidak ada baris users sama sekali.
+          planExpiresAt: account?.planExpiresAt ?? null,
+          hasAccount: account !== undefined,
+        };
+      });
   },
 });
 
