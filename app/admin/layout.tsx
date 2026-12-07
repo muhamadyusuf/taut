@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@/convex/_generated/api";
 import AdminSidebar from "./_components/AdminSidebar";
+import AdminAuthGate from "./_components/AdminAuthGate";
 
 /**
  * Admin pertama. Hanya dipakai sebagai jalur cadangan kalau peran di database
@@ -47,11 +48,13 @@ export default async function AdminLayout({
   }
 
   return (
-    <div className="min-h-screen bg-background flex">
-      <AdminSidebar />
-      <main className="flex-1 md:ml-64 p-6 lg:p-8 overflow-auto">
-        {children}
-      </main>
-    </div>
+    <AdminAuthGate>
+      <div className="min-h-screen bg-background flex">
+        <AdminSidebar />
+        <main className="flex-1 md:ml-64 p-6 lg:p-8 overflow-auto">
+          {children}
+        </main>
+      </div>
+    </AdminAuthGate>
   );
 }
