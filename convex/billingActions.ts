@@ -1,7 +1,8 @@
 "use node";
 
 import { v } from "convex/values";
-import { action, internalAction } from "./_generated/server";
+import { action, internalAction, type ActionCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import Midtrans from "midtrans-client";
 import { CYCLE_DAYS, priceOf } from "./billing";
@@ -31,6 +32,79 @@ function platformKeys() {
     clientKey,
     isProduction: process.env.MIDTRANS_PLATFORM_IS_PRODUCTION === "true",
   };
+}
+
+type MidtransStatus = {
+  transaction_status?: string;
+  fraud_status?: string;
+  gross_amount?: string;
+};
+
+type PaymentOutcome = "activated" | "amount_mismatch" | "failed" | "still_pending";
+
+/**
+ * Menerapkan status transaksi dari Midtrans ke satu pembelian.
+ *
+ * Dipakai bersama oleh penerima notifikasi dan oleh pencocokan ulang manual,
+ * supaya keduanya tidak pernah berbeda pendapat soal kapan sebuah pembayaran
+ * dianggap lunas. Dengan dryRun, hanya hasilnya yang dikembalikan tanpa
+ * menulis apa pun.
+ */
+async function applyMidtransStatus(
+  ctx: ActionCtx,
+  sub: Doc<"subscriptions">,
+  status: MidtransStatus,
+  dryRun: boolean
+): Promise<PaymentOutcome> {
+  const providerOrderId = sub.providerOrderId;
+  const transactionStatus = status.transaction_status;
+
+  const isPaid =
+    transactionStatus === "settlement" ||
+    (transactionStatus === "capture" && status.fraud_status === "accept");
+
+  const isFailed =
+    transactionStatus === "cancel" ||
+    transactionStatus === "deny" ||
+    transactionStatus === "expire";
+
+  if (isPaid) {
+    // Nominal yang benar-benar dibayar harus cocok dengan yang ditagihkan.
+    // Kalau tidak, paket jangan diaktifkan — lebih baik ditinjau manual.
+    const paidAmount = Number(status.gross_amount);
+    if (Number.isFinite(paidAmount) && Math.round(paidAmount) !== sub.amount) {
+      if (!dryRun) {
+        await ctx.runMutation(internal.billing.markSubscriptionFailed, {
+          providerOrderId,
+          status: "challenge",
+        });
+      }
+      return "amount_mismatch";
+    }
+
+    if (!dryRun) {
+      // Dua jenis pembelian, dua akibat berbeda: langganan menaikkan paket,
+      // paket acara hanya menambah kuota sertifikat.
+      if (providerOrderId.startsWith("EVT-")) {
+        await ctx.runMutation(internal.billing.activateEventPass, { providerOrderId });
+      } else {
+        await ctx.runMutation(internal.billing.activateSubscription, { providerOrderId });
+      }
+    }
+    return "activated";
+  }
+
+  if (isFailed) {
+    if (!dryRun) {
+      await ctx.runMutation(internal.billing.markSubscriptionFailed, {
+        providerOrderId,
+        status: "failed",
+      });
+    }
+    return "failed";
+  }
+
+  return "still_pending";
 }
 
 /**
@@ -249,55 +323,97 @@ export const verifyAndProcessSubscriptionWebhook = internalAction({
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const statusResponse = await (apiClient as any).transaction.notification(body);
 
-      const transactionStatus = statusResponse.transaction_status;
-      const fraudStatus = statusResponse.fraud_status;
-
-      const isPaid =
-        transactionStatus === "settlement" ||
-        (transactionStatus === "capture" && fraudStatus === "accept");
-
-      const isFailed =
-        transactionStatus === "cancel" ||
-        transactionStatus === "deny" ||
-        transactionStatus === "expire";
-
-      if (isPaid) {
-        // Nominal yang benar-benar dibayar harus cocok dengan yang ditagihkan.
-        // Kalau tidak, paket jangan diaktifkan — lebih baik ditinjau manual.
-        const paidAmount = Number(statusResponse.gross_amount);
-        if (Number.isFinite(paidAmount) && Math.round(paidAmount) !== sub.amount) {
-          await ctx.runMutation(internal.billing.markSubscriptionFailed, {
-            providerOrderId: orderId,
-            status: "challenge",
-          });
-          return { success: false, status: 200, message: "Amount mismatch" };
-        }
-
-        // Dua jenis pembelian, dua akibat berbeda: langganan menaikkan paket,
-        // paket acara hanya menambah kuota sertifikat.
-        if (isEventPass) {
-          await ctx.runMutation(internal.billing.activateEventPass, {
-            providerOrderId: orderId,
-          });
-        } else {
-          await ctx.runMutation(internal.billing.activateSubscription, {
-            providerOrderId: orderId,
-          });
-        }
-        return { success: true, status: 200, message: "OK" };
+      const outcome = await applyMidtransStatus(ctx, sub, statusResponse, false);
+      if (outcome === "amount_mismatch") {
+        return { success: false, status: 200, message: "Amount mismatch" };
       }
-
-      if (isFailed) {
-        await ctx.runMutation(internal.billing.markSubscriptionFailed, {
-          providerOrderId: orderId,
-          status: "failed",
-        });
-      }
-
       return { success: true, status: 200, message: "OK" };
     } catch (err) {
       console.error("Midtrans subscription webhook error:", err);
       return { success: false, status: 400, message: "Invalid Signature" };
     }
+  },
+});
+
+type ReconcileResult = {
+  orderId: string;
+  plan: string;
+  billingCycle: string;
+  amount: number;
+  createdAt: string;
+  midtransStatus: string | null;
+  outcome: PaymentOutcome | "not_found_at_midtrans" | "error";
+  error?: string;
+};
+
+/**
+ * Mencocokkan ulang semua pembelian berstatus "pending" dengan Midtrans.
+ *
+ * Penyelamat untuk notifikasi yang tidak pernah sampai (misalnya URL
+ * notifikasi di dashboard Midtrans salah ketik): status tiap transaksi
+ * ditanyakan langsung ke API Midtrans, lalu diterapkan lewat jalur yang sama
+ * dengan penerima notifikasi.
+ *
+ * Bawaannya dryRun — hanya melaporkan apa yang AKAN terjadi. Jalankan dari
+ * terminal:
+ *   npx convex run billingActions:reconcilePendingSubscriptions
+ *   npx convex run billingActions:reconcilePendingSubscriptions '{"dryRun": false}'
+ */
+export const reconcilePendingSubscriptions = internalAction({
+  args: { dryRun: v.optional(v.boolean()) },
+  handler: async (
+    ctx,
+    args
+  ): Promise<{ dryRun: boolean; checked: number; results: ReconcileResult[] }> => {
+    const dryRun = args.dryRun ?? true;
+    const pending: Doc<"subscriptions">[] = await ctx.runQuery(
+      internal.billing.listPendingSubscriptions,
+      {}
+    );
+
+    const keys = platformKeys();
+    const apiClient = new Midtrans.CoreApi({
+      isProduction: keys.isProduction,
+      serverKey: keys.serverKey,
+      clientKey: keys.clientKey,
+    });
+
+    const results: ReconcileResult[] = [];
+
+    for (const sub of pending) {
+      const base = {
+        orderId: sub.providerOrderId,
+        plan: sub.plan,
+        billingCycle: sub.billingCycle,
+        amount: sub.amount,
+        createdAt: new Date(sub.createdAt).toISOString(),
+      };
+
+      try {
+        const status: MidtransStatus = await (
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          apiClient as any
+        ).transaction.status(sub.providerOrderId);
+
+        const outcome = await applyMidtransStatus(ctx, sub, status, dryRun);
+        results.push({ ...base, midtransStatus: status.transaction_status ?? null, outcome });
+      } catch (err) {
+        // 404 berarti pembeli menutup Snap sebelum memilih metode bayar, jadi
+        // Midtrans tidak pernah mencatat transaksinya. Dibiarkan pending.
+        const code = (err as { httpStatusCode?: string | number }).httpStatusCode;
+        if (String(code) === "404") {
+          results.push({ ...base, midtransStatus: null, outcome: "not_found_at_midtrans" });
+        } else {
+          results.push({
+            ...base,
+            midtransStatus: null,
+            outcome: "error",
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
+    return { dryRun, checked: pending.length, results };
   },
 });

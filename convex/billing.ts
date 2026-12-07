@@ -57,6 +57,21 @@ export const getSubscriptionByOrderId = internalQuery({
   },
 });
 
+/**
+ * Semua pembelian yang belum terkonfirmasi, untuk dicocokkan ulang dengan
+ * Midtrans oleh reconcilePendingSubscriptions.
+ *
+ * Memindai seluruh tabel karena belum ada indeks status; tabel ini kecil dan
+ * fungsi ini hanya dijalankan manual.
+ */
+export const listPendingSubscriptions = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const subs = await ctx.db.query("subscriptions").collect();
+    return subs.filter((s) => s.status === "pending");
+  },
+});
+
 export const createPendingSubscription = internalMutation({
   args: {
     userId: v.string(),
