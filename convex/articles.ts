@@ -1,4 +1,4 @@
-import { mutation, query, QueryCtx } from "./_generated/server";
+import { internalMutation, mutation, query, QueryCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { Id } from "./_generated/dataModel";
 // Peran admin dibaca dari kolom `role` di tabel users — sumber yang sama
@@ -411,5 +411,38 @@ export const incrementArticleViews = mutation({
     if (!article || article.status !== "published") return;
 
     await ctx.db.patch(article._id, { views: article.views + 1 });
+  },
+});
+
+/**
+ * Memasang sampul hasil scripts/blog-covers/ ke artikel yang belum punya
+ * gambar. Sampul yang sudah diisi admin lewat editor tidak pernah ditimpa.
+ *
+ * Internal: dijalankan dari terminal dengan kunci admin deployment, setelah
+ * berkas-berkasnya ikut ter-deploy di public/blog/covers/:
+ *   npx convex run articles:attachGeneratedCovers '{"slugs": ["slug-a", "slug-b"]}'
+ */
+export const attachGeneratedCovers = internalMutation({
+  args: { slugs: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    const attached: string[] = [];
+    const skipped: string[] = [];
+
+    for (const slug of args.slugs) {
+      const article = await ctx.db
+        .query("articles")
+        .withIndex("by_slug", (q) => q.eq("slug", slug))
+        .first();
+
+      if (!article || article.coverImage) {
+        skipped.push(slug);
+        continue;
+      }
+
+      await ctx.db.patch(article._id, { coverImage: `/blog/covers/${slug}.webp` });
+      attached.push(slug);
+    }
+
+    return { attached: attached.length, skipped };
   },
 });
