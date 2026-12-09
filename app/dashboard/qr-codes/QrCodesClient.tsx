@@ -29,17 +29,20 @@ export default function QrCodesPage() {
   // Paket gratis tidak bisa mengatur logo sendiri — pusat QR-nya selalu
   // menampilkan logo singkat.in sebagai identitas & ajakan upgrade halus.
   // Paket berbayar bebas memilih: pakai logo sendiri atau kosongkan.
-  const logoUrl = canCustomize
-    ? style.logoUrl || undefined
-    : `${process.env.NEXT_PUBLIC_APP_URL}/logo.svg`;
+  //
+  // Logo bawaan sengaja memakai path relatif: gambar dari origin lain
+  // (mis. singkat.in saat dasbor dibuka di app.singkat.in) menodai canvas,
+  // dan unduhan PNG lalu ditolak browser dengan SecurityError. Paket gratis
+  // tidak punya unduhan SVG, jadi path relatif tidak pernah masuk ke berkas.
+  const logoUrl = canCustomize ? style.logoUrl || undefined : "/logo.svg";
 
   const linkUrl = (shortCode: string) =>
     `${process.env.NEXT_PUBLIC_APP_URL}/${shortCode}`;
 
   const handlePng = (id: string, shortCode: string) => {
-    if (!downloadCanvasAsPng(canvasRefs.current[id], `qr-${shortCode}.png`)) {
-      alert(t.pngNotReady);
-    }
+    const result = downloadCanvasAsPng(canvasRefs.current[id], `qr-${shortCode}.png`);
+    if (result === "not_ready") alert(t.pngNotReady);
+    if (result === "blocked") alert(t.pngBlocked);
   };
 
   const handleSvg = (id: string, shortCode: string) => {
@@ -103,6 +106,9 @@ export default function QrCodesPage() {
                 fgColor={style.fgColor}
                 bgColor={style.bgColor}
                 logoImage={logoUrl}
+                // Logo kustom bisa berasal dari host lain; tanpa crossOrigin
+                // canvas ternoda dan tidak bisa diunduh sebagai PNG.
+                enableCORS
                 logoWidth={150 * style.logoSizeRatio}
                 logoHeight={150 * style.logoSizeRatio}
                 logoOpacity={1}

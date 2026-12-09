@@ -16,14 +16,27 @@ export function triggerDownload(href: string, filename: string) {
   document.body.removeChild(a);
 }
 
+/**
+ * "blocked" berarti canvas ternoda oleh gambar dari origin lain yang tidak
+ * mengizinkan CORS — browser menolak toDataURL dengan SecurityError.
+ */
 export function downloadCanvasAsPng(
   container: HTMLElement | undefined,
   filename: string
-): boolean {
+): "ok" | "not_ready" | "blocked" {
   const canvas = container?.querySelector("canvas");
-  if (!canvas) return false;
-  triggerDownload(canvas.toDataURL("image/png"), filename);
-  return true;
+  if (!canvas) return "not_ready";
+
+  let dataUrl: string;
+  try {
+    dataUrl = canvas.toDataURL("image/png");
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "SecurityError") return "blocked";
+    throw err;
+  }
+
+  triggerDownload(dataUrl, filename);
+  return "ok";
 }
 
 /**

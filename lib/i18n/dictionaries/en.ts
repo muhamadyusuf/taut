@@ -744,6 +744,8 @@ const en: typeof id = {
       emptyTitle: "No links to generate a QR code for yet.",
       emptyCta: "Create your first link",
       pngNotReady: "The QR code is still rendering. Please try again in a moment.",
+      pngBlocked:
+        "The PNG can't be created because the logo's server doesn't allow the image to be reused. Host the logo elsewhere or remove it, then try again.",
       svgNotReady: "The vector QR code is not ready yet. Please try again in a moment.",
       svgTitle: "Vector — stays sharp at any print size",
       svgLockedTitle: "Vector downloads are available on paid plans",

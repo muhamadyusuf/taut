@@ -250,6 +250,9 @@ export default function QrStyleEditor({
               fgColor={draft.fgColor}
               bgColor={draft.bgColor}
               logoImage={draft.logoUrl || undefined}
+              // Sama seperti kartu unduhan: logo yang tidak mengizinkan CORS
+              // tidak tampil di sini, karena memang tidak akan ikut di PNG.
+              enableCORS
               logoWidth={160 * draft.logoSizeRatio}
               logoHeight={160 * draft.logoSizeRatio}
               logoOpacity={1}

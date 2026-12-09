@@ -743,6 +743,8 @@ const id = {
       emptyTitle: "Belum ada link untuk dibuatkan QR.",
       emptyCta: "Buat tautan pertama",
       pngNotReady: "QR belum selesai digambar. Coba lagi sebentar lagi.",
+      pngBlocked:
+        "PNG tidak bisa dibuat karena server logo tidak mengizinkan gambarnya dipakai ulang. Unggah logo ke tempat lain atau kosongkan logo, lalu coba lagi.",
       svgNotReady: "QR vektor belum siap. Coba lagi sebentar lagi.",
       svgTitle: "Vektor, tidak pecah saat dicetak besar",
       svgLockedTitle: "Unduhan vektor tersedia di paket berbayar",
